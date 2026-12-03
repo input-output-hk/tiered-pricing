@@ -1,0 +1,30 @@
+{
+  "description": "CIP-0200 recommended construction, 1,000 paired seeds at low and severe-congestion load. Arms: flat fee; the recommended construction (full posted fee charged, senders post the quote times (17/16)^2 and decide on the fee they sign, headroom bound without the legacy 1/D floor, as specified); the same with a (17/16)^4 buffer as a sensitivity arm; and the same configuration with refunds and a 2x buffer as the settlement bridge; and the recommended construction under the simulator's historical, stricter mempool checks, to measure what the specified checks change.",
+  "seeds": 1000,
+  "slots": 2000,
+  "summaryOnly": true,
+  "randomness": "independent-streams",
+  "out": "sweep-results/cip-0200-evidence/thousand",
+  "variants": [
+    {
+      "name": "flat-fee",
+      "config": "config/variants/flat-fee.json"
+    },
+    {
+      "name": "recommended",
+      "config": "config/variants/cip-0200-evidence/recommended.json"
+    },
+    {
+      "name": "recommended-4step-buffer",
+      "config": "config/variants/cip-0200-evidence/recommended-4step-buffer.json"
+    },
+    {
+      "name": "recommended-with-refunds",
+      "config": "config/variants/cip-0200-evidence/recommended-with-refunds.json"
+    },
+    {
+      "name": "recommended-historical-mempool",
+      "config": "config/variants/cip-0200-evidence/recommended-historical-mempool.json"
+    }
+  ]
+}

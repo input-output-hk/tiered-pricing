@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# CIP-0200 final-configuration evidence.
+# CIP-0200 evidence for the recommended construction.
 #
 # Two paired sets, 2,000 slots each, independent random streams:
-#   headlines: seeds 0-9 at the five headline loads (flat fee, final
-#              configuration, refund bridge, historical mempool checks)
+#   headlines: seeds 0-9 at the five headline loads (flat fee, the
+#              recommended construction, refund bridge, historical mempool checks)
 #   thousand:  seeds 0-999 at low and severe-congestion load (the same arms
 #              plus the 4-step buffer)
 #
 # Headline jobs are single seeds and are queued first; thousand-seed jobs are
 # 10-seed batches. --jobs run at a time (default 30). Afterwards
-# compare_cip0200_final.py writes the evidence record. Refuses to overwrite an
+# compare_cip0200_evidence.py writes the evidence record. Refuses to overwrite an
 # existing output directory.
 #
-# usage: ./scripts/run_cip0200_final.sh [--out DIR] [--jobs N]
+# usage: ./scripts/run_cip0200_evidence.sh [--out DIR] [--jobs N]
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 project_dir="$(cd -- "$script_dir/.." && pwd)"
-out_dir="sweep-results/cip-0200-final"
+out_dir="sweep-results/cip-0200-evidence"
 jobs=30
 
 while [[ $# -gt 0 ]]; do
@@ -61,7 +61,7 @@ run_job() {
   else
     load_args=(--load-profile "config/loads/$load.json")
   fi
-  "$EXE" sweep "config/sweeps/cip-0200-final-$set.json" --seed-start "$start" --seeds "$seeds" \
+  "$EXE" sweep "config/sweeps/cip-0200-evidence-$set.json" --seed-start "$start" --seeds "$seeds" \
     --slots 2000 --summary-only "${load_args[@]}" --out "$out" > "$out.log" 2>&1 \
     || echo "FAILED $set $load $start"
 }
@@ -69,4 +69,4 @@ export -f run_job
 export EXE OUT_DIR="$out_dir"
 xargs -P "$jobs" -L 1 bash -c 'run_job "$@"' _ < "$out_dir/jobs.txt"
 
-python3 scripts/compare_cip0200_final.py --root "$out_dir" --simulator "$EXE"
+python3 scripts/compare_cip0200_evidence.py --root "$out_dir" --simulator "$EXE"

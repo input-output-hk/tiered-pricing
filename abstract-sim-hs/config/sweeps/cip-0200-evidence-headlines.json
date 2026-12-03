@@ -1,0 +1,26 @@
+{
+  "description": "CIP-0200 recommended construction, ten paired seeds (0-9) at the five headline loads. Arms: flat fee; the recommended construction; the same configuration with refunds and a 2x buffer as the settlement bridge; and the recommended construction under the simulator's historical, stricter mempool checks, to measure what the specified checks change.",
+  "seeds": 10,
+  "slots": 2000,
+  "summaryOnly": true,
+  "randomness": "independent-streams",
+  "out": "sweep-results/cip-0200-evidence/headlines",
+  "variants": [
+    {
+      "name": "flat-fee",
+      "config": "config/variants/flat-fee.json"
+    },
+    {
+      "name": "recommended",
+      "config": "config/variants/cip-0200-evidence/recommended.json"
+    },
+    {
+      "name": "recommended-with-refunds",
+      "config": "config/variants/cip-0200-evidence/recommended-with-refunds.json"
+    },
+    {
+      "name": "recommended-historical-mempool",
+      "config": "config/variants/cip-0200-evidence/recommended-historical-mempool.json"
+    }
+  ]
+}

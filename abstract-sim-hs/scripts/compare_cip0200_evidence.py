@@ -1,8 +1,8 @@
-"""Write the CIP-0200 final-configuration evidence record.
+"""Write the CIP-0200 evidence record for the recommended construction.
 
-Usage (from abstract-sim-hs, after scripts/run_cip0200_final.sh):
-    python3 scripts/compare_cip0200_final.py [--root DIR] [--simulator EXE]
-                                              [--output FILE]
+Usage (from abstract-sim-hs, after scripts/run_cip0200_evidence.sh):
+    python3 scripts/compare_cip0200_evidence.py [--root DIR] [--simulator EXE]
+                                                 [--output FILE]
 
 Reads <root>/<set>/<load>/batch-*/summary.json for the 'headlines' set
 (seeds 0-9, five loads) and the 'thousand' set (seeds 0-999, low and severe
@@ -31,46 +31,58 @@ T975 = {9: 2.2621571627409915, 999: 1.9623414611334487}
 ARMS = {
     "flat-fee": ("config/variants/flat-fee.json",
                  "Flat fee: today's fee, posted at 1x and charged in full."),
-    "final": ("config/variants/cip-0200-final/final.json",
-              "The CIP's final configuration: no refunds (the full posted fee is charged); "
-              "senders post the lane quote times (17/16)^2 and decide on the fee they sign; "
-              "mempool fee checks as specified (admission against the current standard quote "
-              "for either lane, eviction only when no inclusion path is covered, EB selection "
-              "and certification against the EB quote, RB selection against the RB quote); "
-              "EB-selection headroom bound without the legacy 1/D floor."),
-    "final-4steps": ("config/variants/cip-0200-final/final-4steps.json",
-                     "As final, with senders posting the quote times (17/16)^4."),
-    "refunds-2x": ("config/variants/cip-0200-final/refunds-2x.json",
-                   "As final, but with refunds down to the inclusion quote and senders posting 2x "
-                   "the quote and deciding on the quotes: the settlement bridge."),
-    "final-strict": ("config/variants/cip-0200-final/final-strict.json",
-                     "As final, but with the simulator's historical mempool checks, which every "
-                     "earlier experiment used: one update of admission headroom, and an urgent "
-                     "transaction must cover the larger of the two quotes at admission, "
-                     "revalidation, EB selection and EB certification."),
+    "recommended": ("config/variants/cip-0200-evidence/recommended.json",
+                    "The CIP's recommended construction: no refunds (the full posted fee is charged); "
+                    "senders post the lane quote times (17/16)^2 and decide on the fee they sign; "
+                    "mempool fee checks as specified (admission against the current standard quote "
+                    "for either lane, eviction only when no inclusion path is covered, EB selection "
+                    "and certification against the EB quote, RB selection against the RB quote); "
+                    "EB-selection headroom bound without the legacy 1/D floor."),
+    "recommended-4step-buffer": ("config/variants/cip-0200-evidence/recommended-4step-buffer.json",
+                                 "As recommended, with senders posting the quote times (17/16)^4."),
+    "recommended-with-refunds": ("config/variants/cip-0200-evidence/recommended-with-refunds.json",
+                                 "As recommended, but with refunds down to the inclusion quote and "
+                                 "senders posting 2x the quote and deciding on the quotes: the "
+                                 "settlement bridge."),
+    "recommended-historical-mempool": ("config/variants/cip-0200-evidence/recommended-historical-mempool.json",
+                                       "As recommended, but with the simulator's historical mempool "
+                                       "checks, which every earlier experiment used: one update of "
+                                       "admission headroom, and an urgent transaction must cover the "
+                                       "larger of the two quotes at admission, revalidation, EB "
+                                       "selection and EB certification."),
+}
+
+# The stored summaries behind this record were produced before the arms were
+# renamed; their run-time labels map to the current names. A fresh run of the
+# current manifests writes the current names directly.
+LEGACY_ARM_NAMES = {
+    "final": "recommended",
+    "final-4steps": "recommended-4step-buffer",
+    "refunds-2x": "recommended-with-refunds",
+    "final-strict": "recommended-historical-mempool",
 }
 
 SETS = {
     "headlines": {
-        "manifest": "config/sweeps/cip-0200-final-headlines.json",
+        "manifest": "config/sweeps/cip-0200-evidence-headlines.json",
         "loads": ["low", "mid-load", "severe-congestion", "eb-capacity-stress", "launch-day"],
         "comparisons": [
-            ("final", "flat-fee"),
-            ("refunds-2x", "flat-fee"),
-            ("final", "refunds-2x"),
-            ("final", "final-strict"),
+            ("recommended", "flat-fee"),
+            ("recommended-with-refunds", "flat-fee"),
+            ("recommended", "recommended-with-refunds"),
+            ("recommended", "recommended-historical-mempool"),
         ],
     },
     "thousand": {
-        "manifest": "config/sweeps/cip-0200-final-thousand.json",
+        "manifest": "config/sweeps/cip-0200-evidence-thousand.json",
         "loads": ["low", "severe-congestion"],
         "comparisons": [
-            ("final", "flat-fee"),
-            ("final-4steps", "flat-fee"),
-            ("refunds-2x", "flat-fee"),
-            ("final", "refunds-2x"),
-            ("final-4steps", "final"),
-            ("final", "final-strict"),
+            ("recommended", "flat-fee"),
+            ("recommended-4step-buffer", "flat-fee"),
+            ("recommended-with-refunds", "flat-fee"),
+            ("recommended", "recommended-with-refunds"),
+            ("recommended-4step-buffer", "recommended"),
+            ("recommended", "recommended-historical-mempool"),
         ],
     },
 }
@@ -111,10 +123,11 @@ def load_runs(paths):
         with open(path, encoding="utf-8") as fh:
             summary = json.load(fh)
         for variant in summary["variants"]:
-            arm = runs.setdefault(variant["name"], {})
+            name = LEGACY_ARM_NAMES.get(variant["name"], variant["name"])
+            arm = runs.setdefault(name, {})
             for run in variant["runs"]:
                 if run["seed"] in arm:
-                    raise SystemExit(f"duplicate seed {run['seed']} for {variant['name']} in {path}")
+                    raise SystemExit(f"duplicate seed {run['seed']} for {name} in {path}")
                 arm[run["seed"]] = run["scalars"]
     return runs
 
@@ -175,9 +188,9 @@ def source_revision():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default="sweep-results/cip-0200-final")
+    parser.add_argument("--root", default="sweep-results/cip-0200-evidence")
     parser.add_argument("--simulator", help="path of the simulator executable that produced the runs")
-    parser.add_argument("--output", default="../docs/phase-2/experiment-results/cip-0200-final.json")
+    parser.add_argument("--output", default="../docs/phase-2/experiment-results/cip-0200-evidence.json")
     args = parser.parse_args()
     os.chdir(PROJECT)
 
@@ -185,13 +198,13 @@ def main():
     inputs = sorted({cfg for cfg, _ in ARMS.values()}
                     | {s["manifest"] for s in SETS.values()}
                     | set(glob.glob("config/loads/*.json"))
-                    | {"scripts/run_cip0200_final.sh", "scripts/compare_cip0200_final.py"})
+                    | {"scripts/run_cip0200_evidence.sh", "scripts/compare_cip0200_evidence.py"})
     record = {
         "schema_version": 1,
-        "experiment": "cip-0200-final",
+        "experiment": "cip-0200-evidence",
         "generatedAt": datetime.date.today().isoformat(),
         "description": (
-            "Evidence for CIP-0200 at its final configuration: the recommended construction "
+            "Evidence for CIP-0200's recommended construction "
             "(0.75 standard and 0.5 urgent targets, D = 16, five-sample urgent window, ten-block "
             "standard window, half-RB announcement threshold, K = 10 age escape reset at "
             "certification) with the full posted fee charged and no refunds."),
@@ -206,13 +219,13 @@ def main():
             "inputsSha256": {path: sha256(path) for path in inputs},
             "reproduction": [
                 "cd abstract-sim-hs",
-                "./scripts/run_cip0200_final.sh",
+                "./scripts/run_cip0200_evidence.sh",
             ],
         },
         "sets": {},
         "notes": [
             "Flat-fee senders decide on the fee they sign, including escalated retries. In records "
-            "made before this source revision they decided on the unescalated quote, which lowers "
+            "made before source revision 0cc3909c they decided on the unescalated quote, which lowers "
             "the flat-fee arm wherever retries occur (launch day, EB-capacity stress, slightly at "
             "severe congestion); low and mid load are unaffected.",
             "Offered value (shareOfOffered, urgentShareOfOffered) is proxied per seed by the flat-fee "
@@ -222,8 +235,13 @@ def main():
             "measure.",
             "Seeds 0-9 overlap the seed range of the earlier selection screens; the thousand-seed set "
             "and the disjoint-seed confirmations are the guard against selection bias.",
-            "The final-strict arm uses the simulator's historical mempool checks, as every earlier "
-            "experiment did; 'final - final-strict' measures what the specified checks change.",
+            "The recommended-historical-mempool arm uses the simulator's historical mempool checks, "
+            "as every earlier experiment did; 'recommended - recommended-historical-mempool' "
+            "measures what the specified checks change.",
+            "The stored summaries behind this record were produced before the arms and files were "
+            "renamed, under the labels final, final-4steps, refunds-2x and final-strict; the "
+            "comparison maps them to the current names. Every variant configuration is byte-identical "
+            "to the one that ran; only file paths and arm names differ in the manifests.",
         ],
     }
 

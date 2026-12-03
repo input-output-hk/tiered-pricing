@@ -33,7 +33,8 @@
       "multiplierFloor": null,
       "absoluteCoeffFloor": 1,
       "headroomLegacyFloor": false
-    }
+    },
+    "inclusionPointMempoolChecks": true
   },
   "curves": "default",
   "f": 0.05,
@@ -55,7 +56,7 @@
   "ebStructureBytesCap": 512000,
   "ebExUnitsCap": 9499133448,
   "mempoolBytesCap": 24000000,
-  "admissionHeadroomUpdates": 1,
+  "admissionHeadroomUpdates": 0,
   "retryPolicy": {
     "feeTooLow": {
       "type": "resubmit-after",

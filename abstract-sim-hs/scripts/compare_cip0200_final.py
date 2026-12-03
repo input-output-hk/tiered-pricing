@@ -32,21 +32,34 @@ ARMS = {
     "flat-fee": ("config/variants/flat-fee.json",
                  "Flat fee: today's fee, posted at 1x and charged in full."),
     "final": ("config/variants/cip-0200-final/final.json",
-              "The CIP's final configuration: no refunds (the full posted fee is charged), "
-              "senders post the lane quote times (17/16)^2 and decide on the fee they sign, "
-              "headroom bound without the legacy 1/D floor."),
+              "The CIP's final configuration: no refunds (the full posted fee is charged); "
+              "senders post the lane quote times (17/16)^2 and decide on the fee they sign; "
+              "mempool fee checks as specified (admission against the current standard quote "
+              "for either lane, eviction only when no inclusion path is covered, EB selection "
+              "and certification against the EB quote, RB selection against the RB quote); "
+              "EB-selection headroom bound without the legacy 1/D floor."),
     "final-4steps": ("config/variants/cip-0200-final/final-4steps.json",
                      "As final, with senders posting the quote times (17/16)^4."),
     "refunds-2x": ("config/variants/cip-0200-final/refunds-2x.json",
                    "As final, but with refunds down to the inclusion quote and senders posting 2x "
                    "the quote and deciding on the quotes: the settlement bridge."),
+    "final-strict": ("config/variants/cip-0200-final/final-strict.json",
+                     "As final, but with the simulator's historical mempool checks, which every "
+                     "earlier experiment used: one update of admission headroom, and an urgent "
+                     "transaction must cover the larger of the two quotes at admission, "
+                     "revalidation, EB selection and EB certification."),
 }
 
 SETS = {
     "headlines": {
         "manifest": "config/sweeps/cip-0200-final-headlines.json",
         "loads": ["low", "mid-load", "severe-congestion", "eb-capacity-stress", "launch-day"],
-        "comparisons": [("final", "flat-fee"), ("refunds-2x", "flat-fee"), ("final", "refunds-2x")],
+        "comparisons": [
+            ("final", "flat-fee"),
+            ("refunds-2x", "flat-fee"),
+            ("final", "refunds-2x"),
+            ("final", "final-strict"),
+        ],
     },
     "thousand": {
         "manifest": "config/sweeps/cip-0200-final-thousand.json",
@@ -57,6 +70,7 @@ SETS = {
             ("refunds-2x", "flat-fee"),
             ("final", "refunds-2x"),
             ("final-4steps", "final"),
+            ("final", "final-strict"),
         ],
     },
 }
@@ -208,6 +222,8 @@ def main():
             "measure.",
             "Seeds 0-9 overlap the seed range of the earlier selection screens; the thousand-seed set "
             "and the disjoint-seed confirmations are the guard against selection bias.",
+            "The final-strict arm uses the simulator's historical mempool checks, as every earlier "
+            "experiment did; 'final - final-strict' measures what the specified checks change.",
         ],
     }
 

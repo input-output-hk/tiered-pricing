@@ -20,7 +20,7 @@ import LoadProfile (LoadProfile (..), loadLoadProfile)
 import Metrics.Accumulator (MetricsAcc (..), emptyMetricsAcc)
 import Metrics.Price (PriceOscillation (..), PriceStability (..), priceOscillationFrom, priceStabilityFrom)
 import Parser (parseDesign, parseSimConfig)
-import Pricing (ControllerInput (..), PriceUpdate (..), Prices (..), admissionRequiredFee, coversProducerHeadroom, feeStillValid, initialPrices, quotedFee, realisedFee, requiredMaxFee, retentionWindow, updatePrices, worstCaseNextPrices)
+import Pricing (ControllerInput (..), InclusionPath (..), PriceUpdate (..), Prices (..), admissionRequiredFee, cheapestPathQuote, coversPath, coversProducerHeadroom, coversSomePath, feeStillValid, initialPrices, pathQuote, priceStepsAhead, quotedFee, realisedFee, requiredMaxFee, retentionWindow, specifiedAdmissionFee, updatePrices, worstCaseNextPrices)
 import Resource (Bytes (..), ExUnits (..), Resources (..))
 import Retry (noRetries)
 import Run (RandomnessMode (..), Run (..), runWithSeed, runWithSeedToFile)
@@ -67,6 +67,7 @@ main = do
   assertOscillationAggregatesAcrossLanes
   assertSingleLaneActorHasReservationPrice
   assertActorsPriceTheSignedFee
+  assertInclusionPointMempoolChecks
 
 {- The JSON under test/fixtures/ is test-owned data, frozen independently of
 config/, which is free to change with whatever experiment is being run. Only
@@ -1449,6 +1450,44 @@ assertActorsPriceTheSignedFee = do
       signed = withFee posted (testTx Priority)
   assertEqual "no-refund EB settlement collects the signed amount" posted
     (realisedFee PremiumRbOnly Eip1559NoRefunds prices (IncludedInEb (EbId 0)) signed)
+
+{- | The specified node policy checks each mempool step against the quote
+that applies where the transaction could go next, rather than requiring an
+rb-only priority transaction to cover the larger of the two quotes.
+-}
+assertInclusionPointMempoolChecks :: IO ()
+assertInclusionPointMempoolChecks = do
+  let controllers = defaultDesign.designControllers
+      normal = Prices (PerLane 1.0 2.0)
+      inverted = Prices (PerLane 4.0 2.0)
+      urgent = testTx Priority
+      standardQuote prices = quotedFee prices (testTx Standard)
+      urgentQuote prices = quotedFee prices urgent
+      betweenQuotes = withFee (standardQuote normal) urgent
+      belowBoth = withFee (Lovelace 1) urgent
+      ownQuoteOnly = withFee (urgentQuote inverted) urgent
+      oneStepEbQuote = pathQuote PremiumRbOnly (priceStepsAhead controllers 1 normal) EbPath urgent
+      covers steps prices = coversPath controllers steps PremiumRbOnly Eip1559NoRefunds prices
+      queued = coversSomePath PremiumRbOnly Eip1559NoRefunds (SlotNo 0)
+  assertTrue "fixture has the urgent quote above the standard quote" (urgentQuote normal > standardQuote normal)
+  assertEqual "admission checks the standard quote for an urgent tx"
+    (standardQuote normal)
+    (specifiedAdmissionFee controllers 0 Eip1559NoRefunds normal urgent)
+  assertTrue "an urgent tx covering only the standard quote stays queued" (queued normal betweenQuotes)
+  assertTrue "the historical check evicts it"
+    (not (feeStillValid PremiumRbOnly Eip1559NoRefunds (SlotNo 0) normal betweenQuotes))
+  assertTrue "it can enter an EB" (covers 0 normal EbPath betweenQuotes)
+  assertTrue "it cannot enter an RB" (not (covers 0 normal RbPath betweenQuotes))
+  assertTrue "an urgent tx below both quotes is evicted" (not (queued normal belowBoth))
+  assertEqual "the eviction threshold is the cheaper path" (standardQuote normal)
+    (cheapestPathQuote PremiumRbOnly normal urgent)
+  assertTrue "during an inversion an urgent tx covering its own quote stays queued for an RB"
+    (queued inverted ownQuoteOnly && covers 0 inverted RbPath ownQuoteOnly)
+  assertTrue "but cannot enter an EB" (not (covers 0 inverted EbPath ownQuoteOnly))
+  assertTrue "EB selection needs one step of headroom on the EB quote"
+    ( not (covers 1 normal EbPath betweenQuotes)
+        && covers 1 normal EbPath (withFee oneStepEbQuote urgent)
+    )
 
 withFee :: Lovelace -> Tx -> Tx
 withFee fee tx =

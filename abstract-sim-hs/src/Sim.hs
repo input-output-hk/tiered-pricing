@@ -25,12 +25,12 @@ import Data.Maybe (catMaybes, mapMaybe)
 import Data.Sequence (Seq, singleton, (><), (|>))
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
-import Design (Design (..), FeeSemantics, PriorityPremiumScope, ReservationPolicy (..))
+import Design (Design (..), ReservationPolicy (..))
 import Event (SimEvent (..))
 import Load (arrivalRateAt, tryBurstEffectAt)
 import Data.List (sortOn)
 import Mempool (Mempool (..), admitToMempool, emptyMempool, removeFromMempool, setMempoolTxs)
-import Pricing (ControllerInput (..), Prices (..), admissionRequiredFee, coversProducerHeadroom, feeStillValid, initialPrices, realisedFee, requiredMaxFee, retentionWindow, updatePrices)
+import Pricing (ControllerInput (..), InclusionPath (..), Prices (..), admissionRequiredFee, cheapestPathQuote, coversPath, coversProducerHeadroom, coversSomePath, feeStillValid, initialPrices, realisedFee, requiredMaxFee, retentionWindow, specifiedAdmissionFee, updatePrices)
 import Resource (Bytes (..), ExUnits (..), Resources (..))
 import Retry (PendingRetry (..), RetryPolicy (..), capture)
 import System.Random (StdGen, split, uniformR)
@@ -142,14 +142,22 @@ admitTxSubmission (TxSubmission actorId tx) = do
   prices <- gets _simPrices
   design <- asks simConfigDesign
   headroomUpdates <- asks simConfigAdmissionHeadroomUpdates
-  let requiredFee =
-        admissionRequiredFee
-          design.designControllers
-          headroomUpdates
-          design.designPriorityPremiumScope
-          design.designFeeSemantics
-          prices
-          tx
+  let requiredFee
+        | design.designInclusionPointMempoolChecks =
+            specifiedAdmissionFee
+              design.designControllers
+              headroomUpdates
+              design.designFeeSemantics
+              prices
+              tx
+        | otherwise =
+            admissionRequiredFee
+              design.designControllers
+              headroomUpdates
+              design.designPriorityPremiumScope
+              design.designFeeSemantics
+              prices
+              tx
   mempool <- gets _simMempool
   simTxs <- gets _simTxs
   mempoolBytesCap <- asks simConfigMempoolBytesCap
@@ -502,17 +510,19 @@ pendingEbQualifies design pending
 {- | An EB containing any stale tx fails certification validation outright;
 it is discarded like a timing failure. Its txs were never removed from the
 mempool, where the stale ones are evicted by the normal block-construction
-sweep ('evictStaleFees').
+sweep ('evictStaleFees'). Under the specified policy a tx is stale here when
+its fee no longer covers the EB inclusion quote.
 -}
 pendingEbStillValid :: Design -> SlotNo -> PendingEb -> SimM Bool
 pendingEbStillValid design slot pending = do
   ebs <- gets _simEbs
   prices <- gets _simPrices
-  pure
-    ( all
-        (feeStillValid design.designPriorityPremiumScope design.designFeeSemantics slot prices)
-        (maybe [] _ebTxs (Map.lookup pending.pendingEbId ebs))
-    )
+  let stillValid
+        | design.designInclusionPointMempoolChecks =
+            coversPath design.designControllers 0 design.designPriorityPremiumScope design.designFeeSemantics prices EbPath
+        | otherwise =
+            feeStillValid design.designPriorityPremiumScope design.designFeeSemantics slot prices
+  pure (all stillValid (maybe [] _ebTxs (Map.lookup pending.pendingEbId ebs)))
 
 certifyPendingEb :: SlotNo -> Resources -> PendingEb -> SimM (Seq SimEvent)
 certifyPendingEb slot rbSignalCapacity pending = do
@@ -543,10 +553,24 @@ producePraosBlock design slot rbCapacity = do
   prices <- gets _simPrices
   mempool <- gets _simMempool
   let (feeCheckedMempool, evictionEvents) =
-        evictStaleFees design.designPriorityPremiumScope design.designFeeSemantics slot prices mempool
-      (selectedTxs, remainingTxs, _usage, _selectionMode) =
-        selectRbTxs design.designSelection design.designReservationPolicy rbCapacity feeCheckedMempool.mempoolTxs
+        evictStaleFees design slot prices mempool
+      -- Under the specified policy a priority tx may stay queued covering
+      -- only the EB quote; RB selection sees only txs covering the RB quote,
+      -- and the others keep their mempool positions.
+      rbCandidates
+        | design.designInclusionPointMempoolChecks =
+            Seq.filter
+              (coversPath design.designControllers 0 design.designPriorityPremiumScope design.designFeeSemantics prices RbPath)
+              feeCheckedMempool.mempoolTxs
+        | otherwise = feeCheckedMempool.mempoolTxs
+      (selectedTxs, remainingCandidates, _usage, _selectionMode) =
+        selectRbTxs design.designSelection design.designReservationPolicy rbCapacity rbCandidates
       selectedTxList = toList selectedTxs
+      remainingTxs
+        | design.designInclusionPointMempoolChecks =
+            let selectedIds = Set.fromList (fmap (.txId) selectedTxList)
+             in Seq.filter (\tx -> not (Set.member tx.txId selectedIds)) feeCheckedMempool.mempoolTxs
+        | otherwise = remainingCandidates
       mempool' = setMempoolTxs remainingTxs
       summary =
         RbPraos
@@ -579,21 +603,32 @@ announceEndorserBlock slot rbSignalCapacity = do
   design <- asks simConfigDesign
   mempool <- gets _simMempool
   let (feeCheckedMempool, evictionEvents) =
-        evictStaleFees design.designPriorityPremiumScope design.designFeeSemantics slot prices mempool
+        evictStaleFees design slot prices mempool
       -- Producer headroom ('Pricing.coversProducerHeadroom'): fill the EB
       -- only with txs that stay valid through the single price update that
       -- can fire before the certification check, so a prudent producer's
       -- EB cannot fail validation. Ineligible txs are not evicted: they
       -- stay in the mempool (RB-eligible only as the reservation policy
-      -- allows) and regain EB eligibility if prices fall.
-      ebEligible tx =
-        not design.designProducerHeadroom
-          || coversProducerHeadroom
-            design.designControllers
-            design.designPriorityPremiumScope
-            design.designFeeSemantics
-            prices
-            tx
+      -- allows) and regain EB eligibility if prices fall. Under the
+      -- specified policy the check is against the EB inclusion quote.
+      ebEligible tx
+        | design.designInclusionPointMempoolChecks =
+            coversPath
+              design.designControllers
+              (if design.designProducerHeadroom then 1 else 0)
+              design.designPriorityPremiumScope
+              design.designFeeSemantics
+              prices
+              EbPath
+              tx
+        | otherwise =
+            not design.designProducerHeadroom
+              || coversProducerHeadroom
+                design.designControllers
+                design.designPriorityPremiumScope
+                design.designFeeSemantics
+                prices
+                tx
       (selectedTxs, _remainingTxs, _usage) =
         selectTxsByPolicy design.designSelection ebCapacity (Seq.filter ebEligible feeCheckedMempool.mempoolTxs)
       selectedTxList = toList selectedTxs
@@ -634,19 +669,27 @@ announceEndorserBlock slot rbSignalCapacity = do
           }
       pure $ evictionEvents |> BlockProduced slot summary
 
-evictStaleFees :: PriorityPremiumScope -> FeeSemantics -> SlotNo -> Prices -> Mempool -> (Mempool, Seq SimEvent)
-evictStaleFees scope semantics slot prices mempool =
+{- | Evict txs whose fees have gone stale. Historically an rb-only priority
+tx is stale once it falls below the larger of the two quotes; under the
+specified policy only once it covers no inclusion path.
+-}
+evictStaleFees :: Design -> SlotNo -> Prices -> Mempool -> (Mempool, Seq SimEvent)
+evictStaleFees design slot prices mempool =
   (setMempoolTxs keptTxs, evictions)
  where
   (keptTxs, evictions) =
     foldl' checkTx (mempty, mempty) mempool.mempoolTxs
 
   checkTx (kept, events) tx
-    | feeStillValid scope semantics slot prices tx =
+    | stillValid tx =
         (kept |> tx, events)
     | otherwise =
-        (kept, events |> staleFeeEviction scope slot prices tx)
+        (kept, events |> TxEvicted slot tx.txId (FeeTooLowAtSelection tx.txBody._txFee (evictionThreshold tx)))
 
-staleFeeEviction :: PriorityPremiumScope -> SlotNo -> Prices -> Tx -> SimEvent
-staleFeeEviction scope slot prices tx =
-  TxEvicted slot tx.txId (FeeTooLowAtSelection tx.txBody._txFee (requiredMaxFee scope prices tx))
+  scope = design.designPriorityPremiumScope
+  semantics = design.designFeeSemantics
+  (stillValid, evictionThreshold)
+    | design.designInclusionPointMempoolChecks =
+        (coversSomePath scope semantics slot prices, cheapestPathQuote scope prices)
+    | otherwise =
+        (feeStillValid scope semantics slot prices, requiredMaxFee scope prices)

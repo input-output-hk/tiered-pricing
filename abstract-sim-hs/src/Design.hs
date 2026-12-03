@@ -44,6 +44,14 @@ data Design = Design
   -- (the count at the certifying RB, which the specified interval includes,
   -- is at least one more than at announcement), and certification enforces
   -- the qualification with the certifying RB counted.
+  , designInclusionPointMempoolChecks :: Bool
+  -- ^ Which quote each mempool fee check uses. False (the historical policy)
+  -- requires an rb-only priority transaction to cover the larger of the two
+  -- quotes at admission, revalidation, EB selection and EB certification.
+  -- True matches the specified node policy: admission checks the standard
+  -- quote for either lane; a transaction is evicted only when its fee covers
+  -- no permitted inclusion path; EB selection and certification check the
+  -- EB inclusion quote; RB selection checks the RB inclusion quote.
   }
   deriving stock (Eq, Show)
 
@@ -61,6 +69,7 @@ instance FromJSON Design where
           <*> obj .:? "producerHeadroom" .!= True
           <*> obj .:? "ageResetAtCertification" .!= False
           <*> obj .:? "ebQualifyAtCertification" .!= False
+          <*> obj .:? "inclusionPointMempoolChecks" .!= False
       if designEbQualifyAtCertification design && not (designAgeResetAtCertification design)
         then
           fail
@@ -172,6 +181,7 @@ defaultDesign =
     , designProducerHeadroom = True
     , designAgeResetAtCertification = False
     , designEbQualifyAtCertification = False
+    , designInclusionPointMempoolChecks = False
     }
 
 data Eip1559Controller = Eip1559Controller

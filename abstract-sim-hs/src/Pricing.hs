@@ -11,6 +11,12 @@ module Pricing (
   admissionRequiredFee,
   coversProducerHeadroom,
   feeStillValid,
+  InclusionPath (..),
+  pathQuote,
+  specifiedAdmissionFee,
+  coversPath,
+  coversSomePath,
+  cheapestPathQuote,
   updatePrices,
   priceStepsAhead,
   worstCaseNextPrices,
@@ -185,6 +191,77 @@ feeStillValid scope semantics slot prices tx =
  where
   coversCurrentQuote =
     tx.txBody._txFee >= requiredMaxFee scope prices tx
+
+{- Mempool checks under the specified node policy
+('Design.designInclusionPointMempoolChecks'). The historical checks above
+require an rb-only priority transaction to cover the larger of the two
+quotes at every step. The specified policy checks each step against the
+quote that applies where the transaction could go next.
+-}
+
+-- | Where a transaction can be included.
+data InclusionPath = RbPath | EbPath
+  deriving stock (Eq, Show)
+
+{- | The quote a transaction must cover on an inclusion path: its posted
+lane's quote, except that under 'PremiumRbOnly' EB inclusion is quoted at
+the standard lane (as in 'realisedFee').
+-}
+pathQuote :: PriorityPremiumScope -> Prices -> InclusionPath -> Tx -> Lovelace
+pathQuote scope prices path tx =
+  quotedFeeFor prices lane tx.txBody._txSize tx.txBody._txScript
+ where
+  lane =
+    case (scope, path) of
+      (PremiumRbOnly, EbPath) -> Standard
+      _ -> tx.txLane
+
+{- | Specified admission: the posted fee must cover the standard quote, for
+either lane, after @headroomUpdates@ worst-case controller steps (zero in the
+specified policy). 'FixedFee' admits against the posted lane's fixed quote.
+-}
+specifiedAdmissionFee :: ControllerConfig -> Int -> FeeSemantics -> Prices -> Tx -> Lovelace
+specifiedAdmissionFee controllers headroomUpdates semantics prices tx =
+  case semantics of
+    FixedFee -> quotedFee prices tx
+    _ ->
+      quotedFeeFor
+        (priceStepsAhead controllers headroomUpdates prices)
+        Standard
+        tx.txBody._txSize
+        tx.txBody._txScript
+
+{- | Does the fee cover one inclusion path after @steps@ worst-case controller
+steps? EB selection uses one step (the update that can fire before the
+certification check) and EB certification and RB selection use none.
+'FixedFee' never re-prices, so every path stays covered.
+-}
+coversPath :: ControllerConfig -> Int -> PriorityPremiumScope -> FeeSemantics -> Prices -> InclusionPath -> Tx -> Bool
+coversPath controllers steps scope semantics prices path tx =
+  case semantics of
+    FixedFee -> True
+    _ -> tx.txBody._txFee >= pathQuote scope (priceStepsAhead controllers steps prices) path tx
+
+{- | Specified revalidation: a transaction stays in the mempool while its fee
+covers some permitted inclusion path at current prices. A standard
+transaction's paths are both quoted at the standard lane; an rb-only priority
+transaction stays while it covers either the urgent or the standard quote.
+-}
+coversSomePath :: PriorityPremiumScope -> FeeSemantics -> SlotNo -> Prices -> Tx -> Bool
+coversSomePath scope semantics slot prices tx =
+  case semantics of
+    FixedFee -> True
+    Eip1559 -> covers
+    Eip1559NoRefunds -> covers
+    HonourSubmissionQuoteFor honourFor ->
+      diffSlots slot tx.txSubmitted <= honourFor || covers
+ where
+  covers = tx.txBody._txFee >= cheapestPathQuote scope prices tx
+
+-- | The lowest quote on any inclusion path: the specified eviction threshold.
+cheapestPathQuote :: PriorityPremiumScope -> Prices -> Tx -> Lovelace
+cheapestPathQuote scope prices tx =
+  min (pathQuote scope prices RbPath tx) (pathQuote scope prices EbPath tx)
 
 minFeeA :: Integer
 minFeeA = 44

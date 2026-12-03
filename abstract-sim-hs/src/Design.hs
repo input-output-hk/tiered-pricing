@@ -87,6 +87,7 @@ instance FromJSON SelectionPolicy where
 data FeeSemantics
   = FixedFee
   | Eip1559 -- User submits max fee they're willing to pay, node refunds difference,
+  | Eip1559NoRefunds -- The inclusion quote is a minimum; the full posted fee is charged.
   | HonourSubmissionQuoteFor Duration
   deriving stock (Eq, Show)
 
@@ -96,6 +97,7 @@ instance FromJSON FeeSemantics where
       "fee semantics"
       [ ("fixed-fee", Nullary FixedFee)
       , ("eip1559", Nullary Eip1559)
+      , ("eip1559-no-refunds", Nullary Eip1559NoRefunds)
       , ("honour-submission-quote-for", WithFields \obj -> HonourSubmissionQuoteFor . Duration <$> obj .: "durationSlots")
       ]
 

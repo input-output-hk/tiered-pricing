@@ -30,7 +30,7 @@ import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure)
 import System.IO (hClose, openTempFile)
 import System.Random (mkStdGen)
-import Transaction (Demand (..), Lane (..), Provenance (..), Script (..), Tx (..), TxBody (..), hash)
+import Transaction (Demand (..), DemandId (..), Lane (..), Provenance (..), Script (..), Tx (..), TxBody (..), hash)
 import Types (Duration (..), Lovelace (..), PerLane (..), SlotNo (..), Urgency (..), atLane)
 
 main :: IO ()
@@ -66,6 +66,7 @@ main = do
   assertOscillationIgnoresDeadbandMoves
   assertOscillationAggregatesAcrossLanes
   assertSingleLaneActorHasReservationPrice
+  assertActorsPriceTheSignedFee
 
 {- The JSON under test/fixtures/ is test-owned data, frozen independently of
 config/, which is free to change with whatever experiment is being run. Only
@@ -1207,6 +1208,7 @@ assertCrossLaneFeeInversion = do
   inversionEnv scope prices =
     SubmissionEnv
       { envLaneStructure = Two
+      , envFeeSemantics = Eip1559
       , envPriorityPremiumScope = scope
       , envF = 0.05
       , envSlot = SlotNo 0
@@ -1404,6 +1406,7 @@ assertSingleLaneActorHasReservationPrice = do
   singleLaneEnvAt prices =
     SubmissionEnv
       { envLaneStructure = One
+      , envFeeSemantics = Eip1559
       , envPriorityPremiumScope = PremiumEverywhere
       , envF = 0.05
       , envSlot = SlotNo 0
@@ -1421,6 +1424,31 @@ assertSingleLaneActorHasReservationPrice = do
       , demandSize = 500
       , demandScript = Script{_scriptSize = 0, _scriptExUnits = 0}
       }
+
+assertActorsPriceTheSignedFee :: IO ()
+assertActorsPriceTheSignedFee = do
+  let prices = Prices (PerLane 1.0 2.0)
+      env = SubmissionEnv Two PremiumRbOnly Eip1559NoRefunds 0.05 (SlotNo 0) prices (LaneLatencyEstimate (Duration 50) (Duration 25))
+      demand = (testTx Standard).txDemand
+      urgent = demand{demandValue = Lovelace 2_000_000, demandUrgency = Linear 0.1}
+      marginal = demand{demandValue = Lovelace 400_000, demandUrgency = Linear 0}
+      retry = ResubmissionOf (DemandId 0) 2 (SlotNo 0)
+      submit policy attempt = resubmitTransaction policy attempt 0 1.2 (fixtureActor 0)
+      selected policy attempt = fmap (.txLane) . submit policy attempt
+  assertEqual "refundable headroom keeps priority worthwhile" (Just Priority)
+    (selected env{envFeeSemantics = Eip1559} FreshDemand urgent)
+  assertEqual "charging the signed fee makes standard the better lane" (Just Standard)
+    (selected env FreshDemand urgent)
+  assertEqual "the fresh standard bid fits the budget" (Just Standard)
+    (selected env FreshDemand marginal)
+  assertEqual "retry escalation makes both lanes unaffordable" Nothing
+    (selected env retry marginal)
+  assertEqual "the single-lane actor also prices its signed retry" Nothing
+    (selected env{envLaneStructure = One, envFeeSemantics = FixedFee} retry marginal)
+  let posted = Lovelace 1_000_000
+      signed = withFee posted (testTx Priority)
+  assertEqual "no-refund EB settlement collects the signed amount" posted
+    (realisedFee PremiumRbOnly Eip1559NoRefunds prices (IncludedInEb (EbId 0)) signed)
 
 withFee :: Lovelace -> Tx -> Tx
 withFee fee tx =

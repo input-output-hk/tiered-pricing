@@ -205,6 +205,7 @@ submissionEnv = do
     SubmissionEnv
       { envLaneStructure = design.designLaneStructure
       , envPriorityPremiumScope = design.designPriorityPremiumScope
+      , envFeeSemantics = design.designFeeSemantics
       , envF = f
       , envSlot = slot
       , envPrices = prices

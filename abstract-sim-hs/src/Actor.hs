@@ -13,11 +13,11 @@ import Curve (Curves (..), ExUnitsCurve (..), ScriptSizeCurve (..), TxSizeCurve 
 import Data.Aeson (FromJSON (..), ToJSON (..), withObject, (.:))
 import Data.Set qualified as Set
 import Json (Alt (..), taggedSum)
-import Design (LaneStructure (..), PriorityPremiumScope)
+import Design (FeeSemantics (..), LaneStructure (..), PriorityPremiumScope)
 import Load (BurstEffect (..))
-import Pricing (Prices, quotedFeeFor, requiredMaxFeeFor)
+import Pricing (Prices, requiredMaxFeeFor)
 import Transaction (Demand (..), Lane (..), Provenance (..), Script (..), Tx (..), TxBody (..), TxSample (..), hash, retainedValueFor)
-import Types (Duration (..), Lovelace (Lovelace), SlotNo, Urgency (..), addDurations, diffSlots, expectedBlockDelay)
+import Types (Duration (..), Lovelace (Lovelace), PerLane (..), SlotNo, Urgency (..), addDurations, atLane, diffSlots, expectedBlockDelay)
 
 newtype ActorId = ActorId Int deriving (Eq, Ord, Show)
 
@@ -70,6 +70,7 @@ submissions and retries.
 data SubmissionEnv = SubmissionEnv
   { envLaneStructure :: LaneStructure
   , envPriorityPremiumScope :: PriorityPremiumScope
+  , envFeeSemantics :: FeeSemantics
   , envF :: Double
   , envSlot :: SlotNo
   , envPrices :: Prices
@@ -121,24 +122,19 @@ resubmitTransaction env provenance counter escalationFactor actor demand =
       ResubmissionOf _ attempt _ ->
         actor.actorFeeBuffer * escalationFactor ^ max 0 (attempt - 1)
 
--- | The shared submission core: decide the lane (or decline), quote, post.
--- An rb-only priority decision and cap use the larger possible inclusion
--- quote; settlement later refunds to the quote at the actual inclusion point.
+-- | Price both lanes before choosing. Refundable headroom is a spending cap;
+-- for full-fee settlement the signed amount is the cost of the attempt.
 submitDemand :: SubmissionEnv -> Provenance -> Int -> Double -> Actor -> Demand -> Maybe Tx
 submitDemand env provenance counter feeBuffer actor demand = do
   lane <- case env.envLaneStructure of
-    One -> chooseSingleLane actor env.envF env.envLatency alreadyElapsed demand.demandUrgency demand.demandValue standardFee
-    Two -> chooseLane actor env.envF env.envLatency alreadyElapsed demand.demandUrgency demand.demandValue standardFee priorityDecisionFee
-  let maxFeeQuote =
-        case lane of
-          Standard -> standardFee
-          Priority -> priorityDecisionFee
-      txBody =
+    One -> chooseSingleLane actor env.envF env.envLatency alreadyElapsed demand.demandUrgency demand.demandValue decisionFees.perStandard
+    Two -> chooseLane actor env.envF env.envLatency alreadyElapsed demand.demandUrgency demand.demandValue decisionFees.perStandard decisionFees.perPriority
+  let txBody =
         TxBody
           { _txSize = demand.demandSize
           , _txScript = demand.demandScript
           , _txDependsOn = Set.empty
-          , _txFee = scaleLovelace feeBuffer maxFeeQuote
+          , _txFee = atLane lane postedFees
           , _txNumber = counter
           }
   pure
@@ -157,9 +153,12 @@ submitDemand env provenance counter feeBuffer actor demand = do
     case provenance of
       FreshDemand -> Duration 0
       ResubmissionOf _ _ originSubmitted -> diffSlots env.envSlot originSubmitted
-  standardFee = quotedFeeFor env.envPrices Standard demand.demandSize demand.demandScript
-  priorityDecisionFee =
-    requiredMaxFeeFor env.envPriorityPremiumScope env.envPrices Priority demand.demandSize demand.demandScript
+  quote lane = requiredMaxFeeFor env.envPriorityPremiumScope env.envPrices lane demand.demandSize demand.demandScript
+  quotes = PerLane (quote Standard) (quote Priority)
+  postedFees = fmap (scaleLovelace feeBuffer) quotes
+  decisionFees = case env.envFeeSemantics of
+    Eip1559 -> quotes
+    _ -> postedFees
 
 {- | The single-lane analogue of 'chooseLane': an honest actor submits only
 when the standard-lane fee clears its value-based reservation price, so demand

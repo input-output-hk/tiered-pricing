@@ -93,7 +93,7 @@ minFee txBytes script =
 
 {- | The fee actually charged when a tx reaches the chain. Under 'Eip1559' the
 node keeps the quote at inclusion and refunds the rest of the posted max fee;
-'FixedFee' and 'HonourSubmissionQuoteFor' charge the posted fee in full. The
+'Eip1559NoRefunds', 'FixedFee' and 'HonourSubmissionQuoteFor' charge the posted fee in full. The
 quoted lane is the posted lane, except under 'PremiumRbOnly' where EB
 inclusion is quoted at the standard lane ('Design.PriorityPremiumScope'). An
 underfunded 'Eip1559' settlement is an invariant breach: validation must reject
@@ -113,18 +113,20 @@ realisedFeeAtLane chargedLane semantics prices tx =
   case semantics of
     FixedFee -> postedFee
     HonourSubmissionQuoteFor _ -> postedFee
-    Eip1559
-      | postedFee >= inclusionQuote -> inclusionQuote
-      | otherwise ->
-          error
-            ( "realisedFee: validated tx "
-                <> show tx.txId
-                <> " has max fee "
-                <> show postedFee
-                <> " below its inclusion quote "
-                <> show inclusionQuote
-            )
+    Eip1559 -> checkQuote inclusionQuote
+    Eip1559NoRefunds -> checkQuote postedFee
  where
+  checkQuote fee
+    | postedFee >= inclusionQuote = fee
+    | otherwise =
+        error
+          ( "realisedFee: validated tx "
+              <> show tx.txId
+              <> " has max fee "
+              <> show postedFee
+              <> " below its inclusion quote "
+              <> show inclusionQuote
+          )
   postedFee = tx.txBody._txFee
   inclusionQuote = quotedFeeFor prices chargedLane tx.txBody._txSize tx.txBody._txScript
 
@@ -177,6 +179,7 @@ feeStillValid scope semantics slot prices tx =
   case semantics of
     FixedFee -> True
     Eip1559 -> coversCurrentQuote
+    Eip1559NoRefunds -> coversCurrentQuote
     HonourSubmissionQuoteFor honourFor ->
       diffSlots slot tx.txSubmitted <= honourFor || coversCurrentQuote
  where

@@ -1,0 +1,22 @@
+{
+  "description": "CIP-0200 final configuration, ten paired seeds (0-9) at the five headline loads. Arms: flat fee; the final no-refund configuration; and the same configuration with refunds and a 2x buffer as the settlement bridge.",
+  "seeds": 10,
+  "slots": 2000,
+  "summaryOnly": true,
+  "randomness": "independent-streams",
+  "out": "sweep-results/cip-0200-final/headlines",
+  "variants": [
+    {
+      "name": "flat-fee",
+      "config": "config/variants/flat-fee.json"
+    },
+    {
+      "name": "final",
+      "config": "config/variants/cip-0200-final/final.json"
+    },
+    {
+      "name": "refunds-2x",
+      "config": "config/variants/cip-0200-final/refunds-2x.json"
+    }
+  ]
+}

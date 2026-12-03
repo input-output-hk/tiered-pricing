@@ -70,6 +70,10 @@ PER_SEED = [
     "latency.urgent.meanBlocks",
     "latency.urgent.p50Blocks",
     "latency.urgent.p95Blocks",
+    "latency.urgent.p50Slots",
+    "latency.urgent.p95Slots",
+    "urgentP95MinusP50Blocks",
+    "urgentP95MinusP50Slots",
     "latency.standard.meanBlocks",
     "latency.standard.p95Blocks",
     "inclusion.urgent.serviceRate",
@@ -118,6 +122,11 @@ def metrics(s, flat):
     m["feesPaidAda"] = fees / 1e6
     m["netUserValueAda"] = (s["value.retainedLovelace"] - fees) / 1e6
     m["submittedUnits"] = s["inclusion.priority.submitted"] + s["inclusion.standard.submitted"]
+    # Width of the band between a typical urgent wait and a long one.
+    for unit in ("Blocks", "Slots"):
+        hi, lo = s.get(f"latency.urgent.p95{unit}"), s.get(f"latency.urgent.p50{unit}")
+        if hi is not None and lo is not None:
+            m[f"urgentP95MinusP50{unit}"] = hi - lo
     return m
 
 

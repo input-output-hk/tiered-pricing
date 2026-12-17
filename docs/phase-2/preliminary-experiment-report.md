@@ -733,6 +733,10 @@ Please note that when we say "urgent", we're referencing the lowest half-life ur
 | both-dynamic-open | 20-sample window | 98.96% | 49.27% | 2.58 | 2.60 | 124.2 | 13.0 | 3.4 | 3.156 | 2.239 |
 | both-dynamic-strict-threshold-rb2 | 5-sample window | 99.09% | 51.55% | 2.44 | 2.23 | 122.7 | 15.4 | 5.4 | 2.042 | 2.414 |
 
+To reproduce all 24 historical rows, run `stack run -- sweep config/sweeps/mechanisms.json` from `abstract-sim-hs/` at the historical revision. The manifest defaults give seeds 0–9 and 2,000 slots per run. From a current checkout, run `python3 -I abstract-sim-viz/results_table.py /path/to/summary.json` with the historical checkout's `abstract-sim-hs/sweep-results/mechanisms/summary.json`. [Historical simulator revision](https://github.com/input-output-hk/tiered-pricing/tree/f0ec3f68ddaa28686177e26aea95a4d4bdcd07f1/abstract-sim-hs)
+
+A rerun on `5b18e44` with the same manifest and seeds differs at the table's displayed precision in four rows. The differences appear in the 5-, 10-, and 20-sample `both-dynamic-reserved` rows and the 5-sample `both-dynamic-strict-threshold-rb2` row. The paired comparisons below use the historical runs. [Rerun simulator revision](https://github.com/input-output-hk/tiered-pricing/tree/5b18e44dbef39f265d1cb9dccf2f97f8cd1a7d69/abstract-sim-hs)
+
 You may notice that the strict-threshold rows duplicate the corresponding reserved rows. This is expected: under sustained backlog the prospective EB payload always clears the threshold, so the gate never intervenes and the mechanism reduces to plain reservation by construction - all ten seeds produce bit-identical event streams.
 
 Inclusion reports the mean share of submitted demand eventually included. Latency columns report mean latency as actual produced ranking blocks, from first submission to inclusion; priority latency is n/a for the single-lane controls. Shock count and oscillation cycles are mean counts per run; oscillation cycles count completed significant direction-reversal cycles after the convergence-band deadband. Oscillation max amplitude is the largest local coefficient peak-to-trough range.

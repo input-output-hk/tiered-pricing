@@ -3,11 +3,10 @@
 summary.json.
 
 The summary already carries per-variant aggregates (mean/min/max/stddev over
-the seeded runs). This script just selects the columns the report uses and
-formats them as a markdown table. It reproduces the published "mechanisms"
-table exactly, and can emit either the full table or a cut-down one (best
-window per family by urgent retained value, plus the single worst row, plus
-the two single-lane controls).
+the seeded runs). This script selects the columns and row order used by the
+report's mechanisms table. It can emit the full table or a cut-down one (best
+window per windowed family by urgent retained value, plus the single worst
+row and the two single-lane controls).
 
 Usage:
     results_table.py SUMMARY_JSON              # full table
@@ -25,13 +24,16 @@ SIGNAL_BY_SUFFIX = {
     "window20": "20-sample window",
 }
 
-# The four windowed families, in report order. Controls are handled separately.
-FAMILIES = [
+# The full report order includes the fixed-window strict-threshold variants.
+REPORT_FAMILIES = [
     "priority-only-reserved",
     "priority-only-open",
+    "priority-only-strict-threshold-rb2",
     "both-dynamic-reserved",
     "both-dynamic-open",
+    "both-dynamic-strict-threshold-rb2",
 ]
+WINDOWED_FAMILIES = [family for family in REPORT_FAMILIES if "-strict-threshold-" not in family]
 
 CONTROLS = ["flat-fee", "single-lane-eip1559"]
 
@@ -40,7 +42,7 @@ def parse_name(name):
     """Return (family, signal-label) for a variant name."""
     if name in CONTROLS:
         return name, "n/a"
-    for fam in FAMILIES:
+    for fam in REPORT_FAMILIES:
         if name == fam:
             return fam, SIGNAL_BY_SUFFIX[""]
         if name.startswith(fam + "-"):
@@ -91,8 +93,8 @@ HEADER = (
 def full_table(variants):
     order = CONTROLS + [
         f"{fam}{('-' + suf) if suf else ''}"
-        for fam in FAMILIES
-        for suf in ["", "window3", "windowed", "window10", "window20"]
+        for fam in REPORT_FAMILIES
+        for suf in SIGNAL_BY_SUFFIX
     ]
     byname = {v["name"]: v for v in variants}
     lines = [HEADER]
@@ -124,7 +126,7 @@ def cutdown_table(variants):
 
     # Best window per family by urgent retained value.
     best_per_family = []
-    for fam in FAMILIES:
+    for fam in WINDOWED_FAMILIES:
         members = [e for e in enriched if e[0] == fam]
         if not members:
             continue
@@ -153,7 +155,7 @@ def five_plus_worst_table(variants):
         if name in byname:
             fam, sig = parse_name(name)
             lines.append(fmt_row(fam, sig, row_metrics(byname[name])))
-    for fam in FAMILIES:
+    for fam in WINDOWED_FAMILIES:
         name = f"{fam}-windowed"
         if name in byname:
             fam_, sig = parse_name(name)
@@ -162,7 +164,7 @@ def five_plus_worst_table(variants):
     windowed = [
         (parse_name(v["name"]), v, row_metrics(v))
         for v in variants
-        if parse_name(v["name"])[0] in FAMILIES
+        if parse_name(v["name"])[0] in WINDOWED_FAMILIES
     ]
     worst = min(windowed, key=lambda e: e[2]["urgent_retained"])
     (fam, _), _, mt = worst
